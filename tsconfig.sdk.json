@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "ES2022",
+    "outDir": "./sdk/dist",
+    "declaration": true,
+    "sourceMap": true,
+    "emitDecoratorMetadata": false,
+    "experimentalDecorators": false
+  },
+  "include": ["sdk/**/*.ts"],
+  "exclude": ["node_modules", "sdk/dist"]
+}

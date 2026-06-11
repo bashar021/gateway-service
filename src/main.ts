@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 
-import compression from 'compression';
+import compression = require('compression');
 import helmet from 'helmet';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';

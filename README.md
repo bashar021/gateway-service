@@ -45,3 +45,22 @@ Use `odometer.detect` for odometer OCR.
 ## SDK
 
 Use `sdk/gateway-sdk.ts` from a frontend or Node 18+ client.
+
+Browser camera overlay:
+
+```ts
+import { PlateDetectorSDK } from './sdk/gateway-sdk';
+
+const sdk = new PlateDetectorSDK({
+  container: document.getElementById('scanner')!,
+  gatewayUrl: 'http://localhost:5000',
+  target: 'numberPlate',
+  onDone: (result) => {
+    console.log(result);
+  },
+});
+
+await sdk.start();
+```
+
+Set `target: 'odometer'` to run odometer OCR with the same camera UI.
