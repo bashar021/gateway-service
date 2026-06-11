@@ -24,7 +24,7 @@ export interface OcrSocketErrorMessage {
   type: 'ocr.error';
   requestId: string | null;
   error: {
-    code: string;
+    code: string | number;
     message: string;
   };
 }
@@ -33,7 +33,8 @@ export type OcrSocketMessage = OcrSocketResultMessage | OcrSocketErrorMessage;
 
 export interface GatewaySdkOptions {
   baseUrl: string;
-  websocketUrl?: string;
+  aiServiceUrl?: string;
+  aiWebsocketUrl?: string;
   fetch?: typeof fetch;
   WebSocket?: typeof WebSocket;
 }
@@ -48,6 +49,7 @@ export interface RealtimeOcrCallbacks {
 export interface PlateDetectorSDKOptions {
   container: HTMLElement;
   gatewayUrl?: string;
+  aiServiceUrl?: string;
   wsUrl?: string;
   target?: OcrTarget;
   frameIntervalMs?: number;
@@ -59,19 +61,22 @@ export interface PlateDetectorSDKOptions {
   WebSocket?: typeof WebSocket;
 }
 
-const DEFAULT_GATEWAY_URL = 'http://localhost:5000';
+const DEFAULT_AI_SERVICE_URL =
+  getEnvValue('AI_SERVICE_BASE_URL') ??
+  getEnvValue('VITE_AI_SERVICE_BASE_URL') ??
+  getEnvValue('NEXT_PUBLIC_AI_SERVICE_BASE_URL') ??
+  'http://localhost:4000';
 const DEFAULT_FRAME_INTERVAL_MS = 1_200;
 const DEFAULT_JPEG_QUALITY = 0.6;
-const REALTIME_SOCKET_PATH = '/api/v1/ocr/realtime';
 
 const HTTP_ENDPOINTS: Record<OcrTarget, string> = {
   numberPlate: '/api/v1/ocr/number-plate',
   odometer: '/api/v1/ocr/odometer',
 };
 
-const SOCKET_EVENTS: Record<OcrTarget, string> = {
-  numberPlate: 'number-plate.detect',
-  odometer: 'odometer.detect',
+const AI_SOCKET_PATHS: Record<OcrTarget, string> = {
+  numberPlate: '/api/v1/ocr/ws/detect-number-plate-value',
+  odometer: '/api/v1/ocr/ws/detect-odometer-odometer-value',
 };
 
 const CSS = `
@@ -140,14 +145,15 @@ let cssInjected = false;
 
 export class GatewaySdk {
   private readonly baseUrl: string;
-  private readonly websocketUrl: string;
+  private readonly aiWebsocketUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly WebSocketImpl: typeof WebSocket;
 
   constructor(options: GatewaySdkOptions) {
     this.baseUrl = trimTrailingSlash(options.baseUrl);
-    this.websocketUrl = trimTrailingSlash(
-      options.websocketUrl ?? toWebSocketUrl(options.baseUrl),
+    this.aiWebsocketUrl = trimTrailingSlash(
+      options.aiWebsocketUrl ??
+        toWebSocketUrl(options.aiServiceUrl ?? DEFAULT_AI_SERVICE_URL),
     );
     this.fetchImpl = options.fetch ?? fetch;
     this.WebSocketImpl = options.WebSocket ?? WebSocket;
@@ -190,15 +196,14 @@ export class GatewaySdk {
     target: OcrTarget,
     callbacks: RealtimeOcrCallbacks,
   ): RealtimeOcrSession {
-    const socket = new this.WebSocketImpl(`${this.websocketUrl}${REALTIME_SOCKET_PATH}`);
-    return new RealtimeOcrSession(socket, SOCKET_EVENTS[target], callbacks);
+    const socket = new this.WebSocketImpl(`${this.aiWebsocketUrl}${AI_SOCKET_PATHS[target]}`);
+    return new RealtimeOcrSession(socket, callbacks);
   }
 }
 
 export class RealtimeOcrSession {
   constructor(
     private readonly socket: WebSocket,
-    private readonly eventName: string,
     callbacks: RealtimeOcrCallbacks,
   ) {
     this.socket.onopen = () => callbacks.onOpen?.();
@@ -231,11 +236,8 @@ export class RealtimeOcrSession {
 
     this.socket.send(
       JSON.stringify({
-        event: this.eventName,
-        data: {
-          requestId,
-          image,
-        },
+        request_id: requestId,
+        image,
       }),
     );
   }
@@ -300,7 +302,6 @@ class SocketClient {
 
   constructor(
     private readonly url: string,
-    private readonly eventName: string,
     private readonly WebSocketImpl: typeof WebSocket,
     private readonly maxReconnectAttempts = 5,
   ) {}
@@ -317,11 +318,8 @@ class SocketClient {
 
     this.socket.send(
       JSON.stringify({
-        event: this.eventName,
-        data: {
-          requestId,
-          image,
-        },
+        request_id: requestId,
+        image,
       }),
     );
     return true;
@@ -429,7 +427,7 @@ export class PlateDetectorSDK {
   private readonly frameIntervalMs: number;
   private readonly jpegQuality: number;
   private readonly facingMode: VideoFacingModeEnum;
-  private readonly websocketUrl: string;
+  private readonly aiWebsocketUrl: string;
   private readonly WebSocketImpl: typeof WebSocket;
 
   private camera?: Camera;
@@ -445,12 +443,14 @@ export class PlateDetectorSDK {
       throw new Error('PlateDetectorSDK: container is required.');
     }
 
-    const gatewayUrl = options.gatewayUrl ?? DEFAULT_GATEWAY_URL;
+    const aiServiceUrl = options.aiServiceUrl ?? DEFAULT_AI_SERVICE_URL;
     this.target = options.target ?? 'numberPlate';
     this.frameIntervalMs = options.frameIntervalMs ?? DEFAULT_FRAME_INTERVAL_MS;
     this.jpegQuality = options.jpegQuality ?? DEFAULT_JPEG_QUALITY;
     this.facingMode = options.facingMode ?? 'environment';
-    this.websocketUrl = trimTrailingSlash(options.wsUrl ?? toWebSocketUrl(gatewayUrl));
+    this.aiWebsocketUrl = trimTrailingSlash(
+      options.wsUrl ?? toWebSocketUrl(aiServiceUrl),
+    );
     this.WebSocketImpl = options.WebSocket ?? WebSocket;
   }
 
@@ -461,8 +461,7 @@ export class PlateDetectorSDK {
     this.camera = new Camera(this.video);
     this.renderer = new Renderer(this.canvas);
     this.socket = new SocketClient(
-      `${this.websocketUrl}${REALTIME_SOCKET_PATH}`,
-      SOCKET_EVENTS[this.target],
+      `${this.aiWebsocketUrl}${AI_SOCKET_PATHS[this.target]}`,
       this.WebSocketImpl,
     );
 
@@ -735,7 +734,36 @@ function parseSocketMessage(value: unknown): OcrSocketMessage {
     throw new Error('OCR socket returned a non-text message.');
   }
 
-  return JSON.parse(value) as OcrSocketMessage;
+  const raw = JSON.parse(value) as {
+    success?: boolean;
+    type?: string;
+    request_id?: string | null;
+    requestId?: string | null;
+    data?: OcrResult[];
+    error?: {
+      code?: string | number;
+      message?: string;
+    };
+  };
+
+  if (raw.success === true) {
+    return {
+      success: true,
+      type: 'ocr.result',
+      requestId: raw.requestId ?? raw.request_id ?? null,
+      data: raw.data ?? [],
+    };
+  }
+
+  return {
+    success: false,
+    type: 'ocr.error',
+    requestId: raw.requestId ?? raw.request_id ?? null,
+    error: {
+      code: raw.error?.code ?? 'OCR_ERROR',
+      message: raw.error?.message ?? 'OCR socket request failed.',
+    },
+  };
 }
 
 function extractErrorMessage(payload: unknown, fallback: string): string {
@@ -753,6 +781,12 @@ function toWebSocketUrl(url: string): string {
 
 function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '');
+}
+
+function getEnvValue(name: string): string | undefined {
+  const processEnv = globalThis.process?.env as Record<string, string | undefined> | undefined;
+  const value = processEnv?.[name];
+  return value && value.trim() ? value : undefined;
 }
 
 function toError(error: unknown): Error {

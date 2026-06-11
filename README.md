@@ -22,25 +22,22 @@ Both OCR routes accept multipart form-data with the image in the `image` field.
 
 ## Realtime OCR
 
-Connect to:
+The SDK is served from `gateway-service`, but realtime OCR connects directly to
+the AI service WebSocket routes:
 
 ```text
-ws://localhost:5000/api/v1/ocr/realtime
+ws://localhost:4000/api/v1/ocr/ws/detect-number-plate-value
+ws://localhost:4000/api/v1/ocr/ws/detect-odometer-odometer-value
 ```
 
-Send messages in this format:
+Send messages in the AI service format:
 
 ```json
 {
-  "event": "number-plate.detect",
-  "data": {
-    "requestId": "optional-id",
-    "image": "base64-image"
-  }
+  "request_id": "optional-id",
+  "image": "base64-image"
 }
 ```
-
-Use `odometer.detect` for odometer OCR.
 
 ## SDK
 
@@ -53,7 +50,7 @@ import { PlateDetectorSDK } from './sdk/gateway-sdk';
 
 const sdk = new PlateDetectorSDK({
   container: document.getElementById('scanner')!,
-  gatewayUrl: 'http://localhost:5000',
+  aiServiceUrl: 'http://localhost:4000',
   target: 'numberPlate',
   onDone: (result) => {
     console.log(result);
